@@ -1,0 +1,11 @@
+.git/
+.Rproj.user/
+.quarto/
+docs/
+index_cache/
+index_files/
+.Rhistory
+.RData
+.DS_Store
+*.tar
+*.tar.gz
