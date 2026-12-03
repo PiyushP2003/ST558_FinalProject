@@ -1,0 +1,44 @@
+[
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "Predicting NBA Player Points",
+    "section": "",
+    "text": "The data used in this project comes from my second ST 558 project and contains player-level game statistics from the 2025-26 NBA season. The original dataset consists of 26,648 observations and 26 variables, with each row representing an individual player’s performance in a game.\nThe goal of this project is to predict the number of points scored by a player based on other statistics recorded during the game. Since points scored is a numeric response variable, this is a regression problem.\nTwo types of models will be considered: a regression tree and a random forest. Both models will be tuned using five-fold cross-validation and compared using a separate test set. The model with the best test set performance will then be fitted to the entire dataset and made available through an API."
+  },
+  {
+    "objectID": "index.html#introduction",
+    "href": "index.html#introduction",
+    "title": "Predicting NBA Player Points",
+    "section": "",
+    "text": "The data used in this project comes from my second ST 558 project and contains player-level game statistics from the 2025-26 NBA season. The original dataset consists of 26,648 observations and 26 variables, with each row representing an individual player’s performance in a game.\nThe goal of this project is to predict the number of points scored by a player based on other statistics recorded during the game. Since points scored is a numeric response variable, this is a regression problem.\nTwo types of models will be considered: a regression tree and a random forest. Both models will be tuned using five-fold cross-validation and compared using a separate test set. The model with the best test set performance will then be fitted to the entire dataset and made available through an API."
+  },
+  {
+    "objectID": "index.html#data-preparation",
+    "href": "index.html#data-preparation",
+    "title": "Predicting NBA Player Points",
+    "section": "Data Preparation",
+    "text": "Data Preparation\n\nlibrary(tidyverse)\nlibrary(tidymodels)\nlibrary(arrow)\nlibrary(rpart)\nlibrary(rpart.plot)\nlibrary(ranger)\n\n\nnba &lt;- read_parquet(\"data/nba_2025_26.parquet\")\n\ndim(nba)\n\n[1] 26648    26\n\n\nThe response variable for this analysis is pts, which represents the total number of points scored by a player in a game.\nThe following seven predictors are used:\n\nminutes: Minutes played\nfga: Field goal attempts\nfg3a: Three-point field goal attempts\nfta: Free throw attempts\nhome: Whether the game was played at home\nreb: Total rebounds\nast: Total assists\n\nVariables such as field goals made, three-point field goals made, and free throws made are excluded because points can be calculated directly from these variables. Including them would introduce target leakage.\nSince several predictors are recorded during the game, the models are intended to estimate points from game statistics rather than forecast points before a game begins.\n\nnba_model &lt;- nba |&gt;\n  select(pts, minutes, fga, fg3a, fta, home, reb, ast) |&gt;\n  mutate(\n    home = factor(\n      home,\n      levels = c(FALSE, TRUE),\n      labels = c(\"Away\", \"Home\")\n    )\n  )\n\nnba_model |&gt;\n  summarise(across(everything(), ~ sum(is.na(.x))))\n\n# A tibble: 1 × 8\n    pts minutes   fga  fg3a   fta  home   reb   ast\n  &lt;int&gt;   &lt;int&gt; &lt;int&gt; &lt;int&gt; &lt;int&gt; &lt;int&gt; &lt;int&gt; &lt;int&gt;\n1     0       0     0     0     0     0     0     0\n\n\n\nsummary(nba_model)\n\n      pts           minutes           fga              fg3a       \n Min.   : 0.00   Min.   : 0.01   Min.   : 0.000   Min.   : 0.000  \n 1st Qu.: 4.00   1st Qu.:15.10   1st Qu.: 4.000   1st Qu.: 1.000  \n Median : 9.00   Median :23.21   Median : 7.000   Median : 3.000  \n Mean   :10.67   Mean   :22.07   Mean   : 8.224   Mean   : 3.414  \n 3rd Qu.:16.00   3rd Qu.:30.18   3rd Qu.:12.000   3rd Qu.: 5.000  \n Max.   :83.00   Max.   :52.18   Max.   :45.000   Max.   :22.000  \n      fta           home            reb              ast        \n Min.   : 0.000   Away:13273   Min.   : 0.000   Min.   : 0.000  \n 1st Qu.: 0.000   Home:13375   1st Qu.: 2.000   1st Qu.: 1.000  \n Median : 2.000                Median : 3.000   Median : 2.000  \n Mean   : 2.168                Mean   : 4.041   Mean   : 2.469  \n 3rd Qu.: 3.000                3rd Qu.: 6.000   3rd Qu.: 4.000  \n Max.   :43.000                Max.   :25.000   Max.   :23.000  \n\n\nThere are no missing values in the selected variables. Therefore, no missing value imputation or removal of observations is necessary.\n\nDistribution of Points\n\nggplot(nba_model, aes(x = pts)) +\n  geom_histogram(\n    binwidth = 2,\n    fill = \"steelblue\",\n    color = \"white\"\n  ) +\n  labs(\n    title = \"Distribution of Points Scored\",\n    x = \"Points Scored\",\n    y = \"Frequency\"\n  ) +\n  theme_minimal()"
+  },
+  {
+    "objectID": "index.html#training-and-test-sets",
+    "href": "index.html#training-and-test-sets",
+    "title": "Predicting NBA Player Points",
+    "section": "Training and Test Sets",
+    "text": "Training and Test Sets\nThe data is split into a training set containing 70% of the observations and a test set containing the remaining 30%. A random seed is set so that the results are reproducible.\n\nset.seed(558)\n\nnba_split &lt;- initial_split(nba_model, prop = 0.70)\n\nnba_train &lt;- training(nba_split)\nnba_test &lt;- testing(nba_split)\n\ntibble(\n  Dataset = c(\"Training\", \"Testing\"),\n  Observations = c(nrow(nba_train), nrow(nba_test))\n)\n\n# A tibble: 2 × 2\n  Dataset  Observations\n  &lt;chr&gt;           &lt;int&gt;\n1 Training        18653\n2 Testing          7995"
+  },
+  {
+    "objectID": "index.html#evaluation-metric",
+    "href": "index.html#evaluation-metric",
+    "title": "Predicting NBA Player Points",
+    "section": "Evaluation Metric",
+    "text": "Evaluation Metric\nRoot mean squared error (RMSE) is used as the primary metric for tuning and comparing the models.\nRMSE measures the difference between predicted and observed values while placing a larger penalty on predictions with larger errors. It is also expressed in the same units as the response variable, making it easy to interpret in terms of points scored.\nA lower RMSE indicates better predictive performance."
+  },
+  {
+    "objectID": "index.html#cross-validation",
+    "href": "index.html#cross-validation",
+    "title": "Predicting NBA Player Points",
+    "section": "Cross-Validation",
+    "text": "Cross-Validation\nFive-fold cross-validation is performed on the training data. The training data is divided into five folds, with four folds used to fit the model and the remaining fold used for validation. This process is repeated five times so that each fold is used for validation once.\nThe same folds will be used for both model families to provide a consistent comparison.\n\nset.seed(558)\n\nnba_folds &lt;- vfold_cv(nba_train, v = 5)\n\nnba_folds\n\n#  5-fold cross-validation \n# A tibble: 5 × 2\n  splits               id   \n  &lt;list&gt;               &lt;chr&gt;\n1 &lt;split [14922/3731]&gt; Fold1\n2 &lt;split [14922/3731]&gt; Fold2\n3 &lt;split [14922/3731]&gt; Fold3\n4 &lt;split [14923/3730]&gt; Fold4\n5 &lt;split [14923/3730]&gt; Fold5"
+  }
+]

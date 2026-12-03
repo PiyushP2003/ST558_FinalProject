@@ -1,0 +1,127 @@
+---
+title: "Predicting NBA Player Points"
+author: "Piyush Patil"
+format: html
+---
+
+## Introduction
+
+The data used in this project comes from my second ST 558 project and contains player-level game statistics from the 2025-26 NBA season. The original dataset consists of 26,648 observations and 26 variables, with each row representing an individual player's performance in a game.
+
+The goal of this project is to predict the number of points scored by a player based on other statistics recorded during the game. Since points scored is a numeric response variable, this is a regression problem.
+
+Two types of models will be considered: a regression tree and a random forest. Both models will be tuned using five-fold cross-validation and compared using a separate test set. The model with the best test set performance will then be fitted to the entire dataset and made available through an API.
+
+## Data Preparation
+
+```{r}
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(tidymodels)
+library(arrow)
+library(rpart)
+library(rpart.plot)
+library(ranger)
+```
+
+```{r}
+nba <- read_parquet("data/nba_2025_26.parquet")
+
+dim(nba)
+```
+
+The response variable for this analysis is `pts`, which represents the total number of points scored by a player in a game.
+
+The following seven predictors are used:
+
+-   `minutes`: Minutes played
+-   `fga`: Field goal attempts
+-   `fg3a`: Three-point field goal attempts
+-   `fta`: Free throw attempts
+-   `home`: Whether the game was played at home
+-   `reb`: Total rebounds
+-   `ast`: Total assists
+
+Variables such as field goals made, three-point field goals made, and free throws made are excluded because points can be calculated directly from these variables. Including them would introduce target leakage.
+
+Since several predictors are recorded during the game, the models are intended to estimate points from game statistics rather than forecast points before a game begins.
+
+```{r}
+nba_model <- nba |>
+  select(pts, minutes, fga, fg3a, fta, home, reb, ast) |>
+  mutate(
+    home = factor(
+      home,
+      levels = c(FALSE, TRUE),
+      labels = c("Away", "Home")
+    )
+  )
+
+nba_model |>
+  summarise(across(everything(), ~ sum(is.na(.x))))
+```
+
+```{r}
+summary(nba_model)
+```
+
+There are no missing values in the selected variables. Therefore, no missing value imputation or removal of observations is necessary.
+
+### Distribution of Points
+
+```{r}
+ggplot(nba_model, aes(x = pts)) +
+  geom_histogram(
+    binwidth = 2,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Distribution of Points Scored",
+    x = "Points Scored",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+```
+
+## Training and Test Sets
+
+The data is split into a training set containing 70% of the observations and a test set containing the remaining 30%. A random seed is set so that the results are reproducible.
+
+```{r}
+set.seed(558)
+
+nba_split <- initial_split(nba_model, prop = 0.70)
+
+nba_train <- training(nba_split)
+nba_test <- testing(nba_split)
+
+tibble(
+  Dataset = c("Training", "Testing"),
+  Observations = c(nrow(nba_train), nrow(nba_test))
+)
+```
+
+## Evaluation Metric
+
+Root mean squared error (RMSE) is used as the primary metric for tuning and comparing the models.
+
+RMSE measures the difference between predicted and observed values while placing a larger penalty on predictions with larger errors. It is also expressed in the same units as the response variable, making it easy to interpret in terms of points scored.
+
+A lower RMSE indicates better predictive performance.
+
+## Cross-Validation
+
+Five-fold cross-validation is performed on the training data. The training data is divided into five folds, with four folds used to fit the model and the remaining fold used for validation. This process is repeated five times so that each fold is used for validation once.
+
+The same folds will be used for both model families to provide a consistent comparison.
+
+```{r}
+set.seed(558)
+
+nba_folds <- vfold_cv(nba_train, v = 5)
+
+nba_folds
+```
