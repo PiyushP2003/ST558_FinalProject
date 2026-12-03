@@ -372,3 +372,138 @@ The best random forest used an mtry of 3 and a min_n of 40, with 500 trees. This
 Several parameter combinations had similar RMSE values, particularly those with a min_n of 40. The random forest performed slightly better than the regression tree, which had a cross-validation RMSE of 3.56.
 
 Both models will be evaluated on the test set before selecting the final model.
+
+
+## Test Set Comparison
+
+Now that both models have been tuned, I will fit them using the full training set and evaluate their performance on the test set. The test data was not used during cross-validation or parameter selection.
+
+### Fitting the Models
+
+```{r}
+set.seed(558)
+
+tree_fit <- fit(final_tree_workflow, data = nba_train)
+
+set.seed(558)
+
+rf_fit <- fit(final_rf_workflow, data = nba_train)
+```
+
+### Test Set Predictions
+
+```{r}
+tree_predictions <- predict(tree_fit, new_data = nba_test) |>
+  bind_cols(nba_test)
+
+rf_predictions <- predict(rf_fit, new_data = nba_test) |>
+  bind_cols(nba_test)
+```
+
+### Comparing RMSE
+
+```{r}
+tree_rmse <- rmse(
+  tree_predictions,
+  truth = pts,
+  estimate = .pred
+)
+
+rf_rmse <- rmse(
+  rf_predictions,
+  truth = pts,
+  estimate = .pred
+)
+
+model_comparison <- tibble(
+  Model = c("Regression Tree", "Random Forest"),
+  RMSE = c(tree_rmse$.estimate, rf_rmse$.estimate)
+)
+
+model_comparison
+```
+
+```{r}
+ggplot(model_comparison, aes(x = Model, y = RMSE, fill = Model)) +
+  geom_col(width = 0.6) +
+  geom_text(
+    aes(label = round(RMSE, 3)),
+    vjust = -0.5
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.1))
+  ) +
+  labs(
+    title = "Test Set RMSE Comparison",
+    x = "Model",
+    y = "RMSE"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+### Actual vs. Predicted Points
+
+```{r}
+bind_rows(
+  tree_predictions |> mutate(Model = "Regression Tree"),
+  rf_predictions |> mutate(Model = "Random Forest")
+) |>
+  ggplot(aes(x = pts, y = .pred)) +
+  geom_point(alpha = 0.15, color = "steelblue") +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  facet_wrap(~ Model) +
+  coord_equal() +
+  labs(
+    title = "Actual vs. Predicted Points",
+    x = "Actual Points",
+    y = "Predicted Points"
+  ) +
+  theme_minimal()
+```
+
+The regression tree had a test RMSE of approximately 3.52, while the random forest had a test RMSE of 3.45. The random forest performed slightly better, reducing RMSE by approximately 2%.
+
+This is consistent with the cross-validation results, where the random forest also had a lower RMSE. Although the difference is small, the random forest is selected because it performed better on the test data.
+
+## Final Model
+
+The model with the lower test set RMSE is selected as the final model.
+
+```{r}
+best_model <- model_comparison |>
+  slice_min(RMSE, n = 1, with_ties = FALSE)
+
+best_model
+```
+
+After selecting the best model, I will refit its finalized workflow using the entire dataset rather than just the training set.
+
+```{r}
+set.seed(558)
+
+if (best_model$Model == "Random Forest") {
+  final_model <- fit(final_rf_workflow, data = nba_model)
+} else {
+  final_model <- fit(final_tree_workflow, data = nba_model)
+}
+
+final_model
+```
+
+The fitted model is saved so it can be loaded by the API without having to train the model again.
+
+```{r}
+saveRDS(final_model, "final_model.rds")
+```
+
+The final random forest was trained using all 26,648 observations with seven predictors, 500 trees, an mtry of 3, and a min_n of 40.
+
+The saved model will be used by the API to predict points scored based on the seven input variables.
+
+
