@@ -125,3 +125,132 @@ nba_folds <- vfold_cv(nba_train, v = 5)
 
 nba_folds
 ```
+
+
+## Regression Tree
+
+A regression tree is a supervised learning model used to predict a continuous response variable. It works by recursively splitting the data into smaller groups based on the values of the predictor variables. At each split, the model attempts to reduce the variability of the response within the resulting groups.
+
+Once the tree has finished splitting, each terminal node contains a group of observations. The predicted value for a new observation is the average response of the training observations in the terminal node where it falls.
+
+Regression trees are useful because they can capture nonlinear relationships and interactions between predictors without requiring those relationships to be specified beforehand. They are also relatively easy to interpret.
+
+However, a tree that grows too large may overfit the training data and perform poorly on new observations. A tree that is too small may underfit the data. Cross-validation is used to select tuning parameters that balance these concerns.
+
+### Model Specification
+
+Three tuning parameters are considered:
+
+- `cost_complexity`: Controls the penalty associated with tree complexity. Larger values generally result in simpler trees.
+- `tree_depth`: Controls the maximum depth of the tree.
+- `min_n`: Controls the minimum number of observations required in a node for further splitting.
+
+The regression tree is fitted using the `rpart` engine through the tidymodels framework.
+
+```{r}
+tree_spec <- decision_tree(
+  cost_complexity = tune(),
+  tree_depth = tune(),
+  min_n = tune()
+) |>
+  set_engine("rpart") |>
+  set_mode("regression")
+
+tree_spec
+```
+
+### Model Recipe and Workflow
+
+The recipe specifies points scored as the response variable and uses the seven selected predictors. Regression trees do not require predictors to be standardized, so no scaling or centering is performed.
+
+```{r}
+nba_recipe <- recipe(
+  pts ~ minutes + fga + fg3a + fta + home + reb + ast,
+  data = nba_train
+)
+
+tree_workflow <- workflow() |>
+  add_recipe(nba_recipe) |>
+  add_model(tree_spec)
+
+tree_workflow
+```
+
+### Tuning Grid
+
+A custom tuning grid is created to evaluate different combinations of tree complexity, maximum depth, and minimum node size.
+
+```{r}
+tree_grid <- expand_grid(
+  cost_complexity = c(0.00001, 0.0001, 0.001, 0.01),
+  tree_depth = c(3, 5, 8, 12, 15),
+  min_n = c(5, 10, 20, 40)
+)
+
+nrow(tree_grid)
+
+head(tree_grid)
+```
+
+This grid contains 80 combinations of tuning parameters. Each combination is evaluated using the five cross-validation folds created earlier.
+
+### Cross-Validation Results
+
+```{r}
+set.seed(558)
+
+tree_results <- tune_grid(
+  tree_workflow,
+  resamples = nba_folds,
+  grid = tree_grid,
+  metrics = metric_set(rmse)
+)
+
+show_best(tree_results, metric = "rmse", n = 10)
+```
+
+```{r}
+collect_metrics(tree_results) |>
+  summarise(
+    combinations = n(),
+    successful = sum(n == 5 & is.finite(mean))
+  )
+```
+
+### Tuning Parameter Visualization
+
+```{r}
+autoplot(tree_results) +
+  theme_minimal() +
+  labs(title = "Regression Tree Tuning Results")
+```
+
+### Selecting the Best Regression Tree
+
+The combination of tuning parameters with the lowest average cross-validation RMSE is selected as the best regression tree.
+
+```{r}
+best_tree <- select_best(
+  tree_results,
+  metric = "rmse"
+)
+
+best_tree
+```
+
+The workflow is finalized using the selected tuning parameters.
+
+```{r}
+final_tree_workflow <- finalize_workflow(
+  tree_workflow,
+  best_tree
+)
+
+final_tree_workflow
+```
+
+The best regression tree had a cost complexity of 0.0001, a maximum tree depth of 8, and a minimum node size for splitting of 40. This combination resulted in an average cross-validation RMSE of approximately 3.56 points.
+
+Several of the best-performing models had the same cost complexity and tree depth but different values of `min_n`. This suggests that the minimum node size had relatively little effect on predictive performance among these configurations.
+
+The selected regression tree will be compared against the tuned random forest using the test set later in the analysis.
