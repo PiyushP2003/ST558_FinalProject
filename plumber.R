@@ -1,3 +1,6 @@
+#* @apiTitle NBA Player Points Prediction
+#* @apiDescription Predicts NBA player points using a random forest model.
+
 library(plumber)
 library(tidyverse)
 library(tidymodels)
@@ -25,13 +28,14 @@ default_home <- ifelse(
 #* Predict points scored by an NBA player
 #* @param minutes Minutes played
 #* @param fga Field goal attempts
-#* @param fg3a Three-point field goal attempts
+#* @param fg3a Three-point attempts
 #* @param fta Free throw attempts
-#* @param home Home or Away
+#* @param home Game location (Home or Away)
 #* @param reb Total rebounds
-#* @param ast Total assists
+#* @param ast Assists
 #* @get /pred
-function(minutes = default_minutes,
+function(res,
+         minutes = default_minutes,
          fga = default_fga,
          fg3a = default_fg3a,
          fta = default_fta,
@@ -49,6 +53,24 @@ function(minutes = default_minutes,
     ast = as.numeric(ast)
   )
   
+  # Check for invalid inputs
+  if (nrow(new_data) != 1 ||
+      anyNA(new_data) ||
+      any(!is.finite(unlist(select(new_data, -home))))) {
+    res$status <- 400
+    return(list(error = "Invalid predictor values"))
+  }
+  
+  if (any(select(new_data, -home) < 0)) {
+    res$status <- 400
+    return(list(error = "Numeric predictors must be nonnegative"))
+  }
+  
+  if (new_data$fg3a > new_data$fga) {
+    res$status <- 400
+    return(list(error = "Three-point attempts cannot exceed field goal attempts"))
+  }
+  
   prediction <- predict(
     extract_fit_parsnip(final_model),
     new_data = new_data
@@ -65,3 +87,14 @@ function() {
     website = "https://piyushp2003.github.io/ST558_FinalProject/"
   )
 }
+
+# Example API calls
+
+# Prediction using default values
+# http://localhost:8000/pred
+
+# Prediction using some of the predictors
+# http://localhost:8000/pred?minutes=25&fga=12&home=Away
+
+# Prediction using all seven predictors
+# http://localhost:8000/pred?minutes=35&fga=20&fg3a=8&fta=5&home=Home&reb=6&ast=4
