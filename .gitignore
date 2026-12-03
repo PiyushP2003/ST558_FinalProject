@@ -61,3 +61,7 @@ src/*.dll
 
 /.quarto/
 **/*.quarto_ipynb
+
+*_cache/
+
+/index_files/

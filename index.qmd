@@ -254,3 +254,121 @@ The best regression tree had a cost complexity of 0.0001, a maximum tree depth o
 Several of the best-performing models had the same cost complexity and tree depth but different values of `min_n`. This suggests that the minimum node size had relatively little effect on predictive performance among these configurations.
 
 The selected regression tree will be compared against the tuned random forest using the test set later in the analysis.
+
+
+## Random Forest
+
+A random forest is made up of multiple decision trees. Each tree is trained on a bootstrap sample of the training data, meaning observations are randomly sampled with replacement. At each split, only a random subset of the predictors is considered.
+
+For regression, the predictions from all the trees are averaged to obtain the final prediction. This helps reduce variance since the model is not relying on a single tree.
+
+Compared to a regression tree, a random forest is generally less sensitive to changes in the training data and can help reduce overfitting. However, it takes longer to train and is harder to interpret than a single tree.
+
+### Model Specification
+
+For this model, I will use 500 trees and tune two parameters:
+
+- `mtry`: The number of predictors considered at each split.
+- `min_n`: The minimum node size required for splitting.
+
+```{r}
+rf_spec <- rand_forest(
+  mtry = tune(),
+  min_n = tune(),
+  trees = 500
+) |>
+  set_engine("ranger", num.threads = 2) |>
+  set_mode("regression")
+
+rf_spec
+```
+
+The same recipe from the regression tree is used since both models use the same response and predictor variables.
+
+```{r}
+rf_workflow <- workflow() |>
+  add_recipe(nba_recipe) |>
+  add_model(rf_spec)
+```
+
+### Tuning Grid
+
+Since there are seven predictors, I will test values of `mtry` from 1 to 7 along with four different values of `min_n`.
+
+```{r}
+rf_grid <- expand_grid(
+  mtry = 1:7,
+  min_n = c(5, 10, 20, 40)
+)
+
+nrow(rf_grid)
+```
+
+This gives a total of 28 parameter combinations. I will use the same five cross-validation folds and RMSE metric from the regression tree to keep the comparison consistent.
+
+### Cross-Validation Results
+
+```{r}
+#| cache: true
+
+set.seed(558)
+
+rf_results <- tune_grid(
+  rf_workflow,
+  resamples = nba_folds,
+  grid = rf_grid,
+  metrics = metric_set(rmse)
+)
+
+show_best(rf_results, metric = "rmse", n = 10)
+```
+
+```{r}
+collect_metrics(rf_results) |>
+  summarise(
+    combinations = n(),
+    successful = sum(n == 5 & is.finite(mean))
+  )
+```
+
+### Tuning Results
+
+```{r}
+collect_metrics(rf_results) |>
+  ggplot(aes(x = mtry, y = mean, color = factor(min_n))) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = 1:7) +
+  labs(
+    title = "Random Forest Tuning Results",
+    x = "mtry",
+    y = "RMSE",
+    color = "min_n"
+  ) +
+  theme_minimal()
+```
+
+### Best Random Forest Model
+
+The best combination of tuning parameters is selected based on the lowest cross-validation RMSE.
+
+```{r}
+best_rf <- select_best(rf_results, metric = "rmse")
+
+best_rf
+```
+
+```{r}
+final_rf_workflow <- finalize_workflow(
+  rf_workflow,
+  best_rf
+)
+
+final_rf_workflow
+```
+
+The best random forest used an mtry of 3 and a min_n of 40, with 500 trees. This resulted in an average cross-validation RMSE of approximately 3.47 points.
+
+Several parameter combinations had similar RMSE values, particularly those with a min_n of 40. The random forest performed slightly better than the regression tree, which had a cross-validation RMSE of 3.56.
+
+Both models will be evaluated on the test set before selecting the final model.
